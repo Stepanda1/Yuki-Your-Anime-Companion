@@ -1,0 +1,7 @@
+{
+  "name": "Yuki: Your Anime Companion",
+  "description": "An interactive, real-time voice-enabled anime companion powered by Gemini Live API. Features a charming anime persona with low-latency audio interaction.",
+  "requestFramePermissions": [
+    "microphone"
+  ]
+}
