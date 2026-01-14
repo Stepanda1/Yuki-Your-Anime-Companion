@@ -1,7 +1,9 @@
 
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import App from './App';
+import App from './App.tsx';
+
+console.log("Yuki App: Initializing index.tsx...");
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {

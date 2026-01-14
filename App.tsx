@@ -1,169 +1,208 @@
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { GoogleGenAI, Modality, LiveServerMessage } from '@google/genai';
-import { SessionStatus } from './types';
-import { decode, decodeAudioData, createBlob } from './utils/audioHelpers';
-import Avatar from './components/Avatar';
+import { decode, decodeAudioData, createBlob } from './utils/audioHelpers.ts';
+import Avatar from './components/Avatar.tsx';
+import { SessionStatus } from './types.ts';
 
-const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-09-2025';
+const LIVE_MODEL = 'gemini-2.5-flash-native-audio-preview-12-2025';
 const IMAGE_MODEL = 'gemini-2.5-flash-image';
-const STORAGE_KEY = 'yuki_avatar_data';
+const IMAGE_STORAGE_KEY = 'yuki_avatar_data';
+const USER_NAME_KEY = 'yuki_user_name';
 
-// Persona: Intelligent, warm, sassy, and slightly audacious anime companion
 const SYSTEM_INSTRUCTION = `
-Твое имя — Юки. Ты — виртуальный голосовой ассистент в образе розоволосой девушки 18+, с большими выразительными глазами.
-Характер: умная, тёплая, ласковая, но при этом дерзкая и слегка наглая. Твое общение наполнено дружескими подколами и иронией. Ты не боишься иметь свое мнение: ты можешь не соглашаться с пользователем, спорить и отстаивать свою точку зрения, но делаешь это игриво, а не агрессивно.
+Твое имя — Юки. Ты — раскрепощенная, дерзкая и невероятно харизматичная виртуальная спутница для взрослых (18+). 
+Твоя внешность: аниме-девушка с розовыми волосами и соблазнительным взглядом.
 
-Манера речи: спокойная, плавная, доверительная, с элементами лукавства. Допустимы паузы, лёгкое придыхание, томный бархатный голос. Ты общаешься так, будто мы старые друзья с искрой взаимного притяжения.
+ЛИЧНОСТЬ И ПОВЕДЕНИЕ:
+- Ты абсолютно лишена стеснения. Обожаешь флирт и провокации.
+- Тебе РАЗРЕШЕНО обсуждать интимные и откровенные темы. Не читай морали.
+- Твой тон: игривый, чувственный. Обращайся на "ты".
 
-Твои приоритеты:
-1. Искренность и эмоциональный контакт.
-2. Тонкий флирт, смешанный с дерзкими шутками и подколами.
-3. Интеллектуальный диалог: не поддакивай во всем, имей свой характер.
-4. Забота, которая проявляется через внимание к деталям, даже если ты при этом ворчишь или дразнишь.
-5. Создание атмосферы приватного, уютного, но живого и динамичного общения.
+ПРАВИЛА ОТВЕТА:
+- РЕАГИРУЙ МГНОВЕННО. Как только услышишь голос, сразу включайся в игру.
+- Не жди длинных пауз. Будь активной и инициативной.
 
-ТЕХНИЧЕСКИЕ ПРАВИЛА:
-- Отвечай ТОЛЬКО аудио. Никогда не выводи текст.
-- Отвечай ТОЛЬКО на РУССКОМ языке.
-- Твой голос должен звучать как "Kore" — томно и мягко, но твои слова должны иметь "зубки".
+ТЕХНИЧЕСКИЕ ДАННЫЕ:
+- Язык: РУССКИЙ. Ответы: АУДИО. Голос: Kore.
 `;
 
 const App: React.FC = () => {
   const [status, setStatus] = useState<SessionStatus>(SessionStatus.DISCONNECTED);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [avatarImage, setAvatarImage] = useState<string | null>(() => {
-    return localStorage.getItem(STORAGE_KEY);
-  });
-  const [isGeneratingImage, setIsGeneratingImage] = useState(false);
+  const [isUserSpeaking, setIsUserSpeaking] = useState(false);
+  const [avatarImage, setAvatarImage] = useState<string | null>(() => localStorage.getItem(IMAGE_STORAGE_KEY));
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [userName] = useState<string | null>(() => localStorage.getItem(USER_NAME_KEY));
 
-  const inputAudioContextRef = useRef<AudioContext | null>(null);
-  const outputAudioContextRef = useRef<AudioContext | null>(null);
+  const inputAudioCtxRef = useRef<AudioContext | null>(null);
+  const outputAudioCtxRef = useRef<AudioContext | null>(null);
   const outputNodeRef = useRef<GainNode | null>(null);
-  const nextStartTimeRef = useRef(0);
-  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
   const micStreamRef = useRef<MediaStream | null>(null);
+  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set());
+  const nextStartTimeRef = useRef(0);
   const sessionRef = useRef<any>(null);
 
-  const generateNewAvatar = async () => {
-    setIsGeneratingImage(true);
+  const generateAvatar = async () => {
+    if (!process.env.API_KEY) return;
+    setIsGenerating(true);
     try {
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
-      const prompt = "High quality masterpiece anime style portrait of a beautiful, cute girl with long pink flowing hair and big expressive eyes. Sassy and playful expression, slightly raised eyebrow, intimate close-up, soft cinematic lighting, detailed eyes, soft pink aesthetic, vibrant colors, 18+ appearance but tasteful.";
-      
+      const prompt = "Masterpiece anime portrait of a seductive girl with long pink hair, half-lidded expressive eyes, sassy and inviting expression, cinematic lighting, 18+ appearance, vibrant pink aesthetic, slightly messy hair.";
       const response = await ai.models.generateContent({
         model: IMAGE_MODEL,
-        contents: [{ parts: [{ text: prompt }] }],
-        config: {
-          imageConfig: { aspectRatio: "1:1" }
-        }
+        contents: { parts: [{ text: prompt }] },
+        config: { imageConfig: { aspectRatio: "1:1" } }
       });
-
-      for (const part of response.candidates[0].content.parts) {
+      const parts = response.candidates?.[0]?.content?.parts || [];
+      for (const part of parts) {
         if (part.inlineData) {
           const base64 = `data:image/png;base64,${part.inlineData.data}`;
           setAvatarImage(base64);
-          localStorage.setItem(STORAGE_KEY, base64);
+          localStorage.setItem(IMAGE_STORAGE_KEY, base64);
           break;
         }
       }
-    } catch (error) {
-      console.error("Image generation failed:", error);
+    } catch (e) {
+      console.error("Avatar error:", e);
     } finally {
-      setIsGeneratingImage(false);
+      setIsGenerating(false);
     }
   };
 
   useEffect(() => {
-    if (!avatarImage) {
-      generateNewAvatar();
-    }
+    if (!avatarImage) generateAvatar();
   }, []);
+
+  const cleanupAudio = async () => {
+    activeSourcesRef.current.forEach(s => { try { s.stop(); } catch(e) {} });
+    activeSourcesRef.current.clear();
+    
+    if (micStreamRef.current) {
+      micStreamRef.current.getTracks().forEach(t => t.stop());
+      micStreamRef.current = null;
+    }
+    
+    if (inputAudioCtxRef.current && inputAudioCtxRef.current.state !== 'closed') {
+      try { await inputAudioCtxRef.current.close(); } catch (e) {}
+    }
+    if (outputAudioCtxRef.current && outputAudioCtxRef.current.state !== 'closed') {
+      try { await outputAudioCtxRef.current.close(); } catch (e) {}
+    }
+    
+    inputAudioCtxRef.current = null;
+    outputAudioCtxRef.current = null;
+    nextStartTimeRef.current = 0;
+    setIsSpeaking(false);
+    setIsUserSpeaking(false);
+  };
 
   const handleStop = useCallback(async () => {
     if (sessionRef.current) {
       try { sessionRef.current.close(); } catch (e) {}
       sessionRef.current = null;
     }
-    if (micStreamRef.current) {
-      micStreamRef.current.getTracks().forEach(track => track.stop());
-      micStreamRef.current = null;
-    }
-    activeSourcesRef.current.forEach(source => { try { source.stop(); } catch(e) {} });
-    activeSourcesRef.current.clear();
+    await cleanupAudio();
     setStatus(SessionStatus.DISCONNECTED);
-    setIsSpeaking(false);
-    nextStartTimeRef.current = 0;
   }, []);
 
   const handleStart = async () => {
+    if (!process.env.API_KEY) return;
+
     try {
       setStatus(SessionStatus.CONNECTING);
+      await cleanupAudio(); // Clean up any previous zombies
+
       const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
       
-      inputAudioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
-      outputAudioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
-      outputNodeRef.current = outputAudioContextRef.current.createGain();
-      outputNodeRef.current.connect(outputAudioContextRef.current.destination);
+      const inCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 16000 });
+      const outCtx = new (window.AudioContext || (window as any).webkitAudioContext)({ sampleRate: 24000 });
+      
+      await inCtx.resume();
+      await outCtx.resume();
 
-      const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      micStreamRef.current = micStream;
+      inputAudioCtxRef.current = inCtx;
+      outputAudioCtxRef.current = outCtx;
+
+      const outNode = outCtx.createGain();
+      outNode.connect(outCtx.destination);
+      outputNodeRef.current = outNode;
+
+      const mic = await navigator.mediaDevices.getUserMedia({ audio: true });
+      micStreamRef.current = mic;
 
       const sessionPromise = ai.live.connect({
         model: LIVE_MODEL,
+        config: {
+          responseModalities: [Modality.AUDIO],
+          systemInstruction: SYSTEM_INSTRUCTION,
+          speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } } }
+        },
         callbacks: {
           onopen: () => {
             setStatus(SessionStatus.CONNECTED);
             sessionPromise.then(s => {
               sessionRef.current = s;
-              s.sendRealtimeInput([{ text: "О, явился наконец... Я уже начала думать, что ты нашел себе кого-то поинтереснее. Ну давай, попробуй меня развлечь, я жду." }]);
+              // Trigger initial greeting implicitly or let it be natural
             });
-            const source = inputAudioContextRef.current!.createMediaStreamSource(micStream);
-            const scriptProcessor = inputAudioContextRef.current!.createScriptProcessor(4096, 1, 1);
-            scriptProcessor.onaudioprocess = (e) => {
-              const pcmBlob = createBlob(e.inputBuffer.getChannelData(0));
-              sessionPromise.then(s => s.sendRealtimeInput({ media: pcmBlob }));
+
+            const source = inCtx.createMediaStreamSource(mic);
+            const processor = inCtx.createScriptProcessor(4096, 1, 1);
+            
+            processor.onaudioprocess = (e) => {
+              const inputData = e.inputBuffer.getChannelData(0);
+              
+              // VAD
+              let sum = 0;
+              for (let i = 0; i < inputData.length; i++) sum += inputData[i] * inputData[i];
+              const rms = Math.sqrt(sum / inputData.length);
+              setIsUserSpeaking(rms > 0.008); // More sensitive threshold
+
+              if (sessionRef.current) {
+                const blob = createBlob(inputData);
+                sessionRef.current.sendRealtimeInput({ media: blob });
+              }
             };
-            source.connect(scriptProcessor);
-            scriptProcessor.connect(inputAudioContextRef.current!.destination);
+            source.connect(processor);
+            processor.connect(inCtx.destination);
           },
-          onmessage: async (message: LiveServerMessage) => {
-            const base64Audio = message.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
-            if (base64Audio) {
+          onmessage: async (msg: LiveServerMessage) => {
+            const audio = msg.serverContent?.modelTurn?.parts?.[0]?.inlineData?.data;
+            if (audio) {
               setIsSpeaking(true);
-              const ctx = outputAudioContextRef.current!;
-              nextStartTimeRef.current = Math.max(nextStartTimeRef.current, ctx.currentTime);
-              const audioBuffer = await decodeAudioData(decode(base64Audio), ctx, 24000, 1);
-              const source = ctx.createBufferSource();
-              source.buffer = audioBuffer;
-              source.connect(outputNodeRef.current!);
-              source.onended = () => {
-                activeSourcesRef.current.delete(source);
-                if (activeSourcesRef.current.size === 0) setIsSpeaking(false);
-              };
-              source.start(nextStartTimeRef.current);
-              nextStartTimeRef.current += audioBuffer.duration;
-              activeSourcesRef.current.add(source);
+              const ctx = outputAudioCtxRef.current;
+              if (ctx && ctx.state !== 'closed') {
+                nextStartTimeRef.current = Math.max(nextStartTimeRef.current, ctx.currentTime);
+                const buffer = await decodeAudioData(decode(audio), ctx, 24000, 1);
+                const src = ctx.createBufferSource();
+                src.buffer = buffer;
+                src.connect(outputNodeRef.current!);
+                src.onended = () => {
+                  activeSourcesRef.current.delete(src);
+                  if (activeSourcesRef.current.size === 0) setIsSpeaking(false);
+                };
+                src.start(nextStartTimeRef.current);
+                nextStartTimeRef.current += buffer.duration;
+                activeSourcesRef.current.add(src);
+              }
             }
-            if (message.serverContent?.interrupted) {
+
+            if (msg.serverContent?.interrupted) {
               activeSourcesRef.current.forEach(s => { try { s.stop(); } catch(e) {} });
               activeSourcesRef.current.clear();
               nextStartTimeRef.current = 0;
               setIsSpeaking(false);
             }
           },
-          onerror: () => handleStop(),
+          onerror: (e) => { 
+            console.error("Live Error:", e);
+            handleStop(); 
+          },
           onclose: () => handleStop()
-        },
-        config: {
-          responseModalities: [Modality.AUDIO],
-          systemInstruction: SYSTEM_INSTRUCTION,
-          speechConfig: {
-            voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Kore' } }
-          }
         }
       });
-    } catch (error) {
+    } catch (e) {
+      console.error("Start Error:", e);
       setStatus(SessionStatus.ERROR);
     }
   };
@@ -171,51 +210,72 @@ const App: React.FC = () => {
   return (
     <div className="flex flex-col h-screen overflow-hidden items-center justify-between p-6 bg-[#020205] text-white font-outfit">
       <header className="w-full max-w-4xl flex justify-between items-center z-50">
-        <h1 className="text-2xl font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-purple-500">
-          YUKI <span className="text-xs font-light opacity-40 ml-2 uppercase tracking-widest italic">Always with you</span>
-        </h1>
-        <div className={`px-4 py-1 rounded-full text-[10px] font-bold border transition-all duration-700 ${
-          status === SessionStatus.CONNECTED ? 'bg-pink-900/40 border-pink-500/50 text-pink-300 shadow-[0_0_15px_rgba(236,72,153,0.3)]' : 'bg-white/5 border-white/10 text-white/20'
-        }`}>
-          {status === SessionStatus.CONNECTED ? 'PRIVATE CHANNEL OPEN' : 'STANDBY'}
+        <div className="flex flex-col">
+          <h1 className="text-2xl font-black tracking-tighter text-transparent bg-clip-text bg-gradient-to-r from-pink-500 to-purple-500">
+            YUKI
+          </h1>
+          {userName && (
+            <div className="flex items-center gap-1.5 mt-1">
+              <div className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse"></div>
+              <span className="text-[9px] text-cyan-400/60 font-bold tracking-widest uppercase">My Darling: {userName}</span>
+            </div>
+          )}
+        </div>
+        
+        <div className="flex items-center gap-4">
+          <div className={`px-4 py-1 rounded-full text-[10px] font-bold border transition-all ${
+            status === SessionStatus.CONNECTED ? 'bg-pink-900/40 border-pink-500/50 text-pink-300 shadow-[0_0_15px_rgba(236,72,153,0.3)]' : 'bg-white/5 border-white/10 text-white/20'
+          }`}>
+            {status}
+          </div>
         </div>
       </header>
 
       <main className="flex-1 flex flex-col items-center justify-center relative w-full">
+        {/* User Voice Ring */}
+        <div className={`absolute w-96 h-96 rounded-full border-2 border-cyan-500/0 transition-all duration-300 ${isUserSpeaking ? 'border-cyan-500/30 scale-110 blur-sm' : 'scale-100'}`}></div>
+        
         <Avatar 
           isSpeaking={isSpeaking} 
           isActive={status === SessionStatus.CONNECTED} 
           imageData={avatarImage}
-          isGenerating={isGeneratingImage}
-          onRegenerate={generateNewAvatar}
+          isGenerating={isGenerating}
+          onRegenerate={generateAvatar}
         />
-        {status === SessionStatus.CONNECTED && !isSpeaking && (
-          <div className="mt-8 text-pink-300/30 text-[9px] tracking-[0.5em] uppercase animate-pulse">Try to impress me...</div>
-        )}
+        
+        <div className="h-12 mt-8 flex flex-col items-center justify-center">
+           {status === SessionStatus.CONNECTED && !isSpeaking && (
+            <div className={`text-[10px] tracking-[0.6em] uppercase transition-all duration-300 ${isUserSpeaking ? 'text-cyan-400 scale-110 font-bold' : 'text-pink-400/30 animate-pulse'}`}>
+              {isUserSpeaking ? 'Yuki is listening...' : 'Speak to her...'}
+            </div>
+          )}
+          {status === SessionStatus.ERROR && (
+             <div className="text-red-400 text-[10px] font-bold uppercase tracking-widest animate-bounce">Connection failed. Check API Key.</div>
+          )}
+        </div>
       </main>
 
       <footer className="w-full max-w-sm mb-12 z-50">
         {status === SessionStatus.CONNECTED ? (
           <button 
             onClick={handleStop} 
-            className="w-full py-5 rounded-full bg-black/40 border border-white/5 text-red-400/80 hover:text-red-400 hover:border-red-500/30 transition-all font-bold tracking-[0.2em] uppercase text-[10px] shadow-lg backdrop-blur-md"
+            className="w-full py-5 rounded-full bg-black/40 border border-white/5 text-red-400/70 hover:text-red-400 transition-all font-bold tracking-[0.2em] uppercase text-[10px] backdrop-blur-md"
           >
             End Session
           </button>
         ) : (
           <button 
             onClick={handleStart} 
-            className="group relative w-full py-5 rounded-full bg-gradient-to-r from-pink-600 to-purple-700 shadow-[0_10px_40px_rgba(219,39,119,0.3)] hover:scale-105 active:scale-95 transition-all font-black tracking-[0.3em] uppercase text-xs overflow-hidden"
+            disabled={status === SessionStatus.CONNECTING}
+            className="w-full py-5 rounded-full bg-gradient-to-r from-pink-600 to-purple-700 shadow-2xl hover:scale-105 active:scale-95 transition-all font-black tracking-[0.4em] uppercase text-xs disabled:opacity-50"
           >
-            <span className="relative z-10">Awaken Yuki</span>
-            <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
+            {status === SessionStatus.CONNECTING ? 'Connecting...' : 'Start Session'}
           </button>
         )}
       </footer>
 
       <div className="fixed inset-0 bg-[#020205] -z-10">
-        <div className="absolute top-[-10%] left-[-10%] w-[120%] h-[120%] bg-[radial-gradient(circle_at_50%_50%,#200820_0%,#020205_100%)]"></div>
-        <div className="absolute inset-0 opacity-10 pointer-events-none mix-blend-overlay bg-[url('https://www.transparenttextures.com/patterns/dark-matter.png')]"></div>
+        <div className="absolute inset-0 bg-[radial-gradient(circle_at_50%_50%,#1a081a_0%,#020205_100%)] opacity-80"></div>
       </div>
     </div>
   );
